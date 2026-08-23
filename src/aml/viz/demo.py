@@ -34,6 +34,24 @@ DEFAULT_SAMPLE_OTHERS = 200
 # drawing them is neither readable nor useful. This is a rendering limit, not an algorithm.
 MAX_NEIGHBOURS = 12
 
+# Two operating points, both chosen on validation, presented as a triage queue. This is how
+# the pair is actually usable: the tighter threshold returns roughly one genuine case per two
+# alerts at 500/day, while the looser one reaches 90% recall at 30,000/day. A team works the
+# first queue continuously and the second as capacity allows -- which is a far more honest
+# picture than a single cut-off that is either unusably broad or quietly misses 50%.
+PRIORITY, REVIEW, CLEAR = "PRIORITY", "REVIEW", "CLEAR"
+
+
+def assign_tier(scores: np.ndarray, review_threshold: float, priority_threshold: float) -> np.ndarray:
+    """Bucket scores into the two operating points.
+
+    ``priority_threshold`` is the higher of the two: fewer alerts, better precision.
+    """
+    tiers = np.full(len(scores), CLEAR, dtype=object)
+    tiers[scores >= review_threshold] = REVIEW
+    tiers[scores >= priority_threshold] = PRIORITY
+    return tiers
+
 
 def build_alert_table(
     predictions: pd.DataFrame,
@@ -44,6 +62,7 @@ def build_alert_table(
     top_n: int = DEFAULT_TOP_ALERTS,
     n_sample: int = DEFAULT_SAMPLE_OTHERS,
     seed: int = 42,
+    priority_threshold: float | None = None,
 ) -> pd.DataFrame:
     """Top-scoring test transactions plus a random sample, joined to readable columns.
 
@@ -53,13 +72,33 @@ def build_alert_table(
     """
     test = predictions.loc[predictions["split"] == "test"].copy()
     ranked = test.sort_values("score", ascending=False)
+    rng = np.random.default_rng(seed)
 
     top = ranked.head(top_n)
     rest = ranked.iloc[top_n:]
-    rng = np.random.default_rng(seed)
-    take = min(n_sample, len(rest))
-    sample = rest.iloc[rng.choice(len(rest), size=take, replace=False)] if take else rest
-    selected = pd.concat([top, sample], ignore_index=True)
+
+    # Sample the remainder *stratified by tier* rather than uniformly. The priority
+    # threshold sits very high (0.97), so the top-N slice is almost entirely PRIORITY and a
+    # uniform sample of 1.35M rows is almost entirely CLEAR -- leaving the middle REVIEW
+    # tier, which is the one worth demonstrating, effectively empty. Drawing from each band
+    # keeps all three tiers populated without changing any score or threshold.
+    frames = [top]
+    if priority_threshold is not None and n_sample:
+        bands = {
+            "review": rest[(rest["score"] >= threshold) & (rest["score"] < priority_threshold)],
+            "clear": rest[rest["score"] < threshold],
+        }
+        per_band = max(n_sample // 2, 1)
+        for band in bands.values():
+            take = min(per_band, len(band))
+            if take:
+                frames.append(band.iloc[rng.choice(len(band), size=take, replace=False)])
+    elif n_sample:
+        take = min(n_sample, len(rest))
+        if take:
+            frames.append(rest.iloc[rng.choice(len(rest), size=take, replace=False)])
+
+    selected = pd.concat(frames, ignore_index=True)
 
     columns = [
         "tx_id", "timestamp", "day_idx", "src_node", "dst_node",
@@ -76,6 +115,11 @@ def build_alert_table(
     merged["dst_acct"] = merged["dst_node"].map(names)
 
     merged["alert"] = merged["score"] >= threshold
+    merged["tier"] = assign_tier(
+        merged["score"].to_numpy(),
+        threshold,
+        priority_threshold if priority_threshold is not None else float("inf"),
+    )
     merged["rank"] = merged["score"].rank(ascending=False, method="first").astype(int)
     return merged.sort_values("score", ascending=False, ignore_index=True)
 

@@ -21,7 +21,7 @@ import pytest
 
 from aml.config import load_config
 from aml.graph.snapshots import build_snapshot
-from aml.viz.demo import MAX_NEIGHBOURS, build_alert_table, ego_edges
+from aml.viz.demo import MAX_NEIGHBOURS, assign_tier, build_alert_table, ego_edges
 
 N_NODES = 8
 
@@ -129,6 +129,41 @@ def test_typology_is_attached_where_annotated():
     by_id = table.set_index("tx_id")
     assert by_id.loc[0, "typology"] == "CYCLE"
     assert pd.isna(by_id.loc[1, "typology"])  # unannotated stays visibly unannotated
+
+
+def test_triage_tiers_follow_the_two_validated_thresholds():
+    """The viewer shows three tiers built from two operating points.
+
+    A transaction must land in PRIORITY only above the tighter threshold, REVIEW between
+    the two, and CLEAR below both -- otherwise the screen shows a queue the model did not
+    produce.
+    """
+    scores = np.array([0.99, 0.50, 0.01, 0.001])
+    tiers = assign_tier(scores, review_threshold=0.008, priority_threshold=0.97)
+    assert tiers.tolist() == ["PRIORITY", "REVIEW", "REVIEW", "CLEAR"]
+
+
+def test_alert_table_assigns_tiers_consistently_with_the_alert_flag():
+    """Anything in PRIORITY or REVIEW is an alert; CLEAR never is."""
+    predictions = make_predictions([0.99, 0.5, 0.001], [1, 1, 0])
+    table = build_alert_table(
+        predictions, make_transactions(3), make_typology(), make_node_index(),
+        threshold=0.4, top_n=3, n_sample=0, priority_threshold=0.9,
+    )
+    by_id = table.set_index("tx_id")
+    assert by_id.loc[0, "tier"] == "PRIORITY" and bool(by_id.loc[0, "alert"])
+    assert by_id.loc[1, "tier"] == "REVIEW" and bool(by_id.loc[1, "alert"])
+    assert by_id.loc[2, "tier"] == "CLEAR" and not bool(by_id.loc[2, "alert"])
+
+
+def test_missing_priority_threshold_degrades_to_two_tiers():
+    """A bundle built before the second operating point existed must still render."""
+    predictions = make_predictions([0.99, 0.001], [1, 0])
+    table = build_alert_table(
+        predictions, make_transactions(2), make_typology(), make_node_index(),
+        threshold=0.4, top_n=2, n_sample=0,
+    )
+    assert set(table["tier"]) == {"REVIEW", "CLEAR"}
 
 
 # --------------------------------------------------------------------------------------

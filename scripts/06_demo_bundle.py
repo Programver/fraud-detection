@@ -85,6 +85,7 @@ def main() -> int:
 
         metrics = model_stage.read_json("metrics.json")
         threshold = metrics[MODEL]["test"]["threshold"]
+        priority = metrics[MODEL].get("test_secondary", {}).get("threshold")
 
         predictions = pd.read_parquet(model_stage.path(MODEL) / "predictions.parquet")
         transactions = store.read_processed(TRANSACTIONS_FILE)
@@ -93,7 +94,7 @@ def main() -> int:
 
         alerts = build_alert_table(
             predictions, transactions, typology_map, node_index,
-            threshold, args.top, args.sample, cfg.seed,
+            threshold, args.top, args.sample, cfg.seed, priority_threshold=priority,
         )
         LOGGER.info("selected %d transactions (%d above threshold)", len(alerts), int(alerts["alert"].sum()))
 
@@ -106,13 +107,14 @@ def main() -> int:
 
         bundle.write_frame(alerts, ALERTS_FILE)
         bundle.write_frame(shap_long, SHAP_FILE)
-        bundle.write_json(_summary(store, threshold, alerts), SUMMARY_FILE)
+        bundle.write_json(_summary(store, threshold, priority, alerts), SUMMARY_FILE)
 
     _print_summary(bundle.read_json(SUMMARY_FILE), bundle.dir)
     return 0
 
 
-def _summary(store: ArtifactStore, threshold: float, alerts: pd.DataFrame) -> dict:
+def _summary(store: ArtifactStore, threshold: float, priority: float | None,
+             alerts: pd.DataFrame) -> dict:
     """Headline numbers for all three arms, so the app states them from measured output."""
     arms = {}
     for label, experiment in ARMS.items():
@@ -121,14 +123,22 @@ def _summary(store: ArtifactStore, threshold: float, alerts: pd.DataFrame) -> di
         if not stage.exists("metrics.json"):
             LOGGER.warning("arm %s not trained; omitting from the summary", label)
             continue
-        test = stage.read_json("metrics.json")[MODEL]["test"]
+        m = stage.read_json("metrics.json")[MODEL]
+        test, second = m["test"], m.get("test_secondary", {})
         arms[label] = {
             "auprc": test["auprc"],
             "auprc_ci95": test["auprc_ci95"],
             "alerts_per_day": test["alerts_per_day"],
             "alert_rate": test["alert_rate"],
+            "precision": test["precision_at_threshold"],
+            "recall": test["recall_at_threshold"],
             "n_positives": test["n_positives"],
             "prevalence": test["prevalence"],
+            "secondary": {
+                "alerts_per_day": second.get("alerts_per_day"),
+                "precision": second.get("precision_at_threshold"),
+                "recall": second.get("recall_at_threshold"),
+            },
         }
 
     reduction = None
@@ -138,6 +148,9 @@ def _summary(store: ArtifactStore, threshold: float, alerts: pd.DataFrame) -> di
     return {
         "arms": arms,
         "threshold": threshold,
+        "priority_threshold": priority,
+        "recall_target": load_config(DEMO_ARM).models.recall_target,
+        "secondary_recall_target": load_config(DEMO_ARM).models.secondary_recall_target,
         "alert_reduction_e3_to_e2": reduction,
         "n_bundled": int(len(alerts)),
         "n_above_threshold": int(alerts["alert"].sum()),
@@ -150,6 +163,7 @@ def _print_summary(summary: dict, path: Path) -> None:
     print("=" * 70)
     print(f"  written to      {path}")
     print(f"  transactions    {summary['n_bundled']:,} ({summary['n_above_threshold']:,} above threshold)")
+    print(f"  thresholds      review {summary['threshold']:.5f}  priority {summary.get('priority_threshold') or 0:.5f}")
     print("-" * 70)
     for arm, values in summary["arms"].items():
         print(f"  {arm}  AUPRC {values['auprc']:.4f}   alerts/day {values['alerts_per_day']:>9,.0f}")

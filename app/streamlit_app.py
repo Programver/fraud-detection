@@ -113,47 +113,95 @@ def project_metrics(summary: dict) -> None:
             continue
         title, caption = labels[arm]
         values = arms[arm]
-        delta = None
+
+        # The lift goes in the delta slot, not a footnote. AUPRC is scored against how rare
+        # the target is, so 0.5054 at 0.111% prevalence is strong -- but it *reads* like a
+        # coin flip to anyone who does not already know the prevalence, and that is the
+        # first thing a viewer sees. Putting "455x vs random" where the eye lands fixes a
+        # misreading that no amount of small print underneath will.
+        lift = values["auprc"] / values["prevalence"] if values.get("prevalence") else None
+        col.metric(
+            f"{arm} · {title}",
+            f"{values['auprc']:.4f} AUPRC",
+            f"{lift:,.0f}× vs random" if lift else None,
+        )
+        note = caption
         if arm == "E2" and "E3" in arms:
-            delta = f"+{values['auprc'] - arms['E3']['auprc']:.4f} vs E3"
-        col.metric(f"{arm} · {title}", f"{values['auprc']:.4f} AUPRC", delta)
-        col.caption(caption)
+            note = f"**+{values['auprc'] - arms['E3']['auprc']:.4f} vs E3** · {caption}"
+        col.caption(note)
 
     reduction = summary.get("alert_reduction_e3_to_e2")
     if reduction:
-        cols[3].metric("Alert reduction", f"{reduction:.0%}", "same 90% recall")
+        cols[3].metric("Alert reduction", f"{reduction:.0%}", "same recall")
         cols[3].caption(
             f"{arms['E3']['alerts_per_day']:,.0f} → {arms['E2']['alerts_per_day']:,.0f} alerts/day"
         )
 
-    st.caption(
-        f"Test window prevalence {arms['E2']['prevalence']:.4%} — a random ranker scores "
-        f"AUPRC = prevalence. Graph features cut the analyst queue by "
-        f"{reduction:.0%} at identical recall."
-        if reduction
-        else ""
+    # An explicit anchor, because "AUPRC is not a percentage" is the single most likely
+    # misreading of this screen.
+    prevalence = arms["E2"]["prevalence"]
+    st.markdown(
+        f"<div style='padding:.6rem .9rem;border-radius:6px;background:rgba(120,140,170,.12);"
+        f"border-left:4px solid {MUTED};font-size:0.86rem;line-height:1.5'>"
+        f"<b>These are not percentages.</b> AUPRC is scored against how rare the target is. "
+        f"Only <b>{prevalence:.4%}</b> of transactions are illicit, so a random ranker scores "
+        f"<b>{prevalence:.4f}</b> — the bar every number above is measured from.</div>",
+        unsafe_allow_html=True,
     )
+    st.write("")
+
+    # The two operating points. Reporting only the 90% one makes a usable model look
+    # unusable: it flags 7% of all traffic at ~1% precision. The tighter point is where
+    # this model is actually workable, and both thresholds come from validation.
+    e2 = arms["E2"]
+    second = e2.get("secondary") or {}
+    if second.get("alerts_per_day"):
+        st.markdown("##### Two operating points, both chosen on validation")
+        a, b = st.columns(2)
+        a.markdown(
+            f"**Broad sweep** — catch as much as possible\n\n"
+            f"**{e2['alerts_per_day']:,.0f}** alerts/day at **{e2['recall']:.0%}** recall\n\n"
+            f"{e2['precision']:.2%} precision · 1 real case per {1 / max(e2['precision'], 1e-9):,.0f}"
+        )
+        b.markdown(
+            f"**Priority queue** — what a team can actually work\n\n"
+            f"**{second['alerts_per_day']:,.0f}** alerts/day at **{second['recall']:.0%}** recall\n\n"
+            f"**{second['precision']:.1%} precision · 1 real case per "
+            f"{1 / max(second['precision'], 1e-9):,.1f}**"
+        )
 
 
-def risk_panel(row: pd.Series, threshold: float) -> None:
+def risk_panel(row: pd.Series, summary: dict) -> None:
     left, right = st.columns([1, 2])
+    tier = str(row.get("tier", "REVIEW"))
+
+    # Three tiers rather than a binary flag: the model produces two validated operating
+    # points, and a triage queue is what makes both of them usable at once.
+    style = {
+        "PRIORITY": (RISK, "#fdeaea", "🚨 PRIORITY",
+                     f"top queue · ~1 real case per 2 alerts"),
+        "REVIEW": ("#b7791f", "#fffaf0", "⚠ REVIEW",
+                   f"broad sweep · reaches {summary['recall_target']:.0%} recall"),
+        "CLEAR": (SAFE, "#eef4fb", "✓ CLEAR", "below both thresholds"),
+    }[tier]
+    colour, background, label, note = style
 
     with left:
-        flagged = bool(row["alert"])
         st.markdown(
-            f"<div style='padding:1rem;border-radius:8px;background:"
-            f"{'#fdeaea' if flagged else '#eef4fb'};border-left:6px solid "
-            f"{RISK if flagged else SAFE}'>"
-            f"<div style='font-size:0.8rem;color:#555'>ALERT STATUS</div>"
-            f"<div style='font-size:1.6rem;font-weight:700;color:"
-            f"{RISK if flagged else SAFE}'>{'⚠ ALERT' if flagged else '✓ CLEAR'}</div>"
-            f"<div style='font-size:0.78rem;color:#555;margin-top:.35rem'>"
-            f"threshold {threshold:.4f} · chosen on validation at 90% recall</div></div>",
+            f"<div style='padding:1rem;border-radius:8px;background:{background};"
+            f"border-left:6px solid {colour}'>"
+            f"<div style='font-size:0.8rem;color:#555'>TRIAGE TIER</div>"
+            f"<div style='font-size:1.6rem;font-weight:700;color:{colour}'>{label}</div>"
+            f"<div style='font-size:0.78rem;color:#555;margin-top:.35rem'>{note}</div></div>",
             unsafe_allow_html=True,
         )
         st.metric("Risk score", f"{row['score']:.4f}")
         st.progress(min(float(row["score"]), 1.0))
-        st.caption(f"Rank {int(row['rank'])} of {int(row['n_bundled'])} bundled transactions")
+        st.caption(
+            f"Rank {int(row['rank'])} of {int(row['n_bundled'])} bundled · thresholds "
+            f"{summary['threshold']:.4f} (review) / {summary['priority_threshold']:.4f} "
+            f"(priority), both from validation"
+        )
 
     with right:
         st.markdown("**Transaction**")
@@ -313,12 +361,17 @@ def main() -> None:
 
     with st.sidebar:
         st.header("Select a transaction")
-        only_alerts = st.checkbox("Alerts only", value=True)
+        tiers = st.multiselect(
+            "Triage tier",
+            ["PRIORITY", "REVIEW", "CLEAR"],
+            default=["PRIORITY", "REVIEW"],
+            help="PRIORITY is the high-precision queue; REVIEW is the broad sweep.",
+        )
         only_illicit = st.checkbox("Known illicit only", value=False)
 
         view = alerts
-        if only_alerts:
-            view = view[view["alert"]]
+        if tiers:
+            view = view[view["tier"].isin(tiers)]
         if only_illicit:
             view = view[view["label"] == 1]
         if view.empty:
@@ -332,20 +385,24 @@ def main() -> None:
             options,
             format_func=lambda t: (
                 f"#{int(t)} · {view.loc[view.tx_id == t, 'score'].iloc[0]:.3f}"
+                f" · {view.loc[view.tx_id == t, 'tier'].iloc[0].lower()}"
                 f"{' · illicit' if view.loc[view.tx_id == t, 'label'].iloc[0] == 1 else ''}"
             ),
         )
         st.divider()
+        counts = alerts["tier"].value_counts()
+        tally = "  ·  ".join(
+            f"{t} {int(counts.get(t, 0))}" for t in ("PRIORITY", "REVIEW", "CLEAR")
+        )
         st.caption(
-            f"Bundle holds the top {int(summary['n_above_threshold']):,} alerts plus a "
-            f"random sample of lower-scored rows, so the viewer can show confident "
-            f"negatives too."
+            f"{tally}\n\nThe bundle holds the top-scoring alerts plus a random sample of "
+            "lower-scored rows, so the viewer can show confident negatives too."
         )
 
     row = alerts.loc[alerts["tx_id"] == chosen].iloc[0].copy()
     row["n_bundled"] = len(alerts)
 
-    risk_panel(row, summary["threshold"])
+    risk_panel(row, summary)
     st.divider()
 
     left, right = st.columns([1, 1])
