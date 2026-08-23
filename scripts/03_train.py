@@ -133,15 +133,26 @@ def _print_summary(cfg, metrics: dict, split_report: dict, path: Path) -> None:
             f"{f'[{lo:.4f}, {hi:.4f}]':>20}{test['auprc_lift_over_random']:>7.0f}x"
             f"{test['alerts_per_day']:>12,.0f}"
         )
-    print("-" * 88)
     any_metrics = next(iter(metrics.values()))
+    if "test_secondary" in any_metrics:
+        target = any_metrics["secondary_recall_target"]
+        print("-" * 88)
+        print(f"  Operating points -- both thresholds chosen on VALIDATION, applied to test:")
+        print(f"  {'model':<22}{'recall':>9}{'precision':>11}{'alerts/day':>13}{'1 real per':>13}")
+        for name, m in metrics.items():
+            for label, key in ((f"@{m['recall_target']:.0%} recall", "test"),
+                               (f"@{target:.0%} recall", "test_secondary")):
+                t = m[key]
+                precision = t["precision_at_threshold"]
+                per = (1 / precision) if precision else float("nan")
+                print(
+                    f"  {name + ' ' + label:<22}{t['recall_at_threshold']:>8.1%}"
+                    f"{precision:>11.2%}{t['alerts_per_day']:>13,.0f}{per:>12.0f}"
+                )
+    print("-" * 88)
     print(
         f"  test prevalence     {any_metrics['test']['prevalence']:.4%}  "
         f"-- a random ranker scores AUPRC = prevalence; 'lift' is the multiple over that"
-    )
-    print(
-        f"  threshold policy    chosen on VALIDATION at recall >= {any_metrics['recall_target']:.0%}, "
-        f"applied unchanged to test"
     )
     print("=" * 88 + "\n")
 

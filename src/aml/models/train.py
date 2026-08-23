@@ -70,8 +70,15 @@ def train_and_score(
     threshold = threshold_at_recall(
         labels[split.val], val_scores, cfg.models.recall_target
     )
+    # A second, tighter operating point, also chosen on validation. At 90% recall this model
+    # flags ~7% of all traffic at ~1% precision, which no compliance team can work; the
+    # precision-recall curve is far more favourable lower down. Reporting only the 90% point
+    # makes a usable model look unusable, so both are carried through to the metrics file.
+    secondary = threshold_at_recall(
+        labels[split.val], val_scores, cfg.models.secondary_recall_target
+    )
 
-    # --- 6. same threshold applied to test ---
+    # --- 6. same thresholds applied to test ---
     val_days = cfg.time.val_days[1] - cfg.time.val_days[0] + 1
     test_days = cfg.time.test_days[1] - cfg.time.test_days[0] + 1
 
@@ -83,8 +90,12 @@ def train_and_score(
         "scale_pos_weight": round(pos_weight, 2),
         "threshold_source": "validation",
         "recall_target": cfg.models.recall_target,
+        "secondary_recall_target": cfg.models.secondary_recall_target,
         "val": evaluate_split(labels[split.val], val_scores, threshold, val_days),
         "test": evaluate_split(labels[split.test], test_scores, threshold, test_days),
+        "test_secondary": evaluate_split(
+            labels[split.test], test_scores, secondary, test_days
+        ),
     }
     metrics["test"]["auprc_ci95"] = bootstrap_auprc_ci(
         labels[split.test], test_scores, cfg.evaluate.bootstrap_iterations, cfg.seed

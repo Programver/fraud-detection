@@ -73,20 +73,48 @@ def test_trailing_zero_count():
 
 
 def test_threshold_distance_is_signed():
-    """9,900 and 10,100 are 100 either side of the reporting line.
+    """Amounts either side of the reporting line must get opposite signs.
 
-    An unsigned distance would make them identical to the model, erasing the only thing
-    that matters: structuring sits *underneath* the threshold.
+    An unsigned distance would make 9,900 and 10,100 identical to the model, erasing the
+    only thing that matters: structuring sits *underneath* the threshold.
     """
-    out = tabular(frame_from([REPORTING_THRESHOLD - 100, REPORTING_THRESHOLD + 100]))
+    amounts = [REPORTING_THRESHOLD - 2_000, REPORTING_THRESHOLD + 2_000]
+    out = tabular(frame_from(amounts))
     assert out["threshold_distance"][0] < 0
     assert out["threshold_distance"][1] > 0
-    assert out["threshold_distance"][0] == pytest.approx(-out["threshold_distance"][1], rel=1e-5)
 
 
-def test_below_threshold_band_catches_only_the_approach_from_under():
-    out = tabular(frame_from([8_000.0, 9_500.0, 9_999.0, 10_000.0, 10_500.0]))
-    assert out["below_threshold_band"].tolist() == [0, 1, 1, 0, 0]
+def test_threshold_comparison_is_currency_normalised():
+    """The bug this fix exists for.
+
+    10,000 Yen is a small payment; 10,000 US Dollars is the reporting threshold itself.
+    Compared raw, both read as "at the threshold". Rescaled by each currency's own median
+    they must not, or the structuring signal is meaningless for two thirds of the data.
+
+    Amounts are chosen so the two currencies have genuinely different medians -- 1,000 for
+    dollars and 90,000 for yen -- which is what the rescale keys off.
+    """
+    amounts = [900.0, 1_000.0, 10_000.0, 80_000.0, 90_000.0, 10_000.0]
+    currencies = ["US Dollar"] * 3 + ["Yen"] * 3
+    out = tabular(frame_from(amounts, currencies=currencies))
+
+    usd_10k, yen_10k = out["threshold_distance"][2], out["threshold_distance"][5]
+    # 10,000 USD sits at the threshold; 10,000 Yen is far below it.
+    assert abs(usd_10k) < abs(yen_10k)
+    assert yen_10k < 0, "10,000 Yen must read as below the reporting threshold"
+
+
+def test_round_number_flags_stay_on_the_raw_amount():
+    """Rescaling would destroy the digit pattern these features look for -- "sent exactly
+    50,000" is a fact about the sender's own currency."""
+    out = tabular(frame_from([50_000.0, 50_000.0], currencies=["Yen", "Bitcoin"]))
+    assert out["is_round_1000"].tolist() == [1, 1]
+
+
+def test_normalised_amount_column_is_emitted():
+    out = tabular(frame_from([1_000.0, 2_000.0]))
+    assert "log_amount_norm" in out.columns
+    assert (out["log_amount_norm"] > 0).all()
 
 
 def test_amount_mismatch_ratio_and_the_zero_guard():

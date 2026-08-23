@@ -1239,21 +1239,25 @@ day 0.
 
 LightGBM across the three arms, test window days 7–9, prevalence 0.1111 %:
 
-| Arm | Features | test AUPRC | 95 % CI | lift | alerts/day @ 90 % recall | % of traffic |
+| Arm | Features | test AUPRC | 95 % CI | lift | alerts/day @ 90 % recall | @ 50 % recall |
 |---|---|---|---|---|---|---|
-| **E1** tabular | 17 | 0.0485 | [0.0420, 0.0560] | 44× | 197,667 | 44 % |
-| **E3** + account counters | 49 | 0.3575 | [0.3294, 0.3813] | 322× | 58,267 | 13 % |
-| **E2** + graph structure | 86 | **0.4821** | **[0.4571, 0.5053]** | **434×** | **32,503** | **7.2 %** |
+| **E1** tabular | 18 | 0.0585 | [0.0495, 0.0690] | 53× | 214,896 | 6,770 · 3.6 % prec |
+| **E3** + account counters | 50 | 0.4221 | [0.3944, 0.4442] | 380× | 50,256 | 722 · 32.3 % prec |
+| **E2** + graph structure | 87 | **0.5054** | **[0.4812, 0.5285]** | **455×** | **38,312** | **551 · 43.4 % prec** |
 
 > ✅ **The thesis is supported, measured against the honest control.**
 >
-> **E2 − E3 = +0.1246 AUPRC (+35 % relative), and the intervals do not overlap**
-> ([0.4571, 0.5053] vs [0.3294, 0.3813]). R8 pre-committed to never ranking on a difference
+> **E2 − E3 = +0.0833 AUPRC (+19.7 % relative), and the intervals do not overlap**
+> ([0.4812, 0.5285] vs [0.3944, 0.4442]). R8 pre-committed to never ranking on a difference
 > inside the CI; this one sits outside it, so the claim is one we are entitled to make.
 >
-> The business statement is stronger than the metric: **58,267 → 32,503 alerts per day at
-> identical 90 % recall, a 44 % reduction.** Across all three arms the analyst burden falls
-> from 44 % of all traffic to 7.2 %.
+> Graph features cut the alert queue **23.8 %** at identical recall. **At the 50 % recall
+> operating point E2 returns one genuine laundering case per two alerts**, at 551 alerts a
+> day — which is the number a compliance team would actually act on.
+>
+> *(These figures supersede an earlier run reporting 0.4821 / +35 % / 44 %. A currency-unit
+> bug in Block A — §7.1 — was fixed afterwards; it lifted every arm, and lifted E3 more than
+> E2, so the graph lift is genuinely smaller than first measured.)*
 
 #### The finding underneath the finding: only boosting could use the graph
 
@@ -1277,6 +1281,105 @@ E3 was rebuilt from scratch under its own config (`ablation_streaming.yaml`) aft
 collision was fixed, and retrained. Every reported figure reproduced **exactly** — 0.0061,
 0.2324, 0.2226, 0.3575, identical confidence intervals and alerts/day. Feature matrix
 regenerated, model refitted, byte-identical metrics.
+
+#### Post-Phase-6 optimisation pass — two design assumptions became measurements
+
+**A currency-unit bug in Block A (§7.1).** `threshold_distance` and `below_threshold_band`
+compared a raw `amount_paid` to a flat 10,000 regardless of currency. Median transaction
+sizes span six orders of magnitude (Bitcoin 0.07, US Dollar 877, Yen 97,334), so *every* Yen
+transaction read as above the reporting threshold and *every* Bitcoin one as far below — the
+structuring signal only ever worked for dollar-like currencies. The same currency-median
+rescale already used for graph edge weights now applies here, and `log_amount_norm` was
+added. **This was flagged for the graph layer in Phase 2 and never carried across to the
+tabular block — a real miss.** It lifted every arm: E1 0.0485→0.0585, E3 0.3575→0.4221,
+E2 0.4821→0.5054.
+
+**Negative sub-sampling is load-bearing, not a leftover constraint.** Phase 4 recorded
+`negative_ratio: 50` as "a speed knob, not a memory necessity — untested". Tested:
+
+| negatives kept | train rows | test AUPRC |
+|---|---|---|
+| 1:50 | 101,745 | **0.5054** |
+| 1:200 | 400,995 | 0.2307 |
+| all | 3,248,386 | **0.0047** |
+| all, no class weighting | 3,248,386 | 0.0386 |
+
+Training on everything **collapses the model** — it flags 100 % of traffic. The degradation
+is monotone with or without `scale_pos_weight`, so it is the negative volume, not the
+weighting: at 500 trees / 63 leaves / `min_child_samples = 50`, 1,995 positives inside 3.25 M
+rows are too sparse to isolate. A ratio sweep put the validation optimum at 100 (test 0.5172),
+but that sits inside the confidence interval **and** adjacent to the cliff at 200, so 50 was
+kept under the R8 rule. The caveat is now a measured design decision.
+
+#### Hyperparameter search — a modest gain, and a comparison it must not be used for
+
+60-trial random search over LightGBM capacity and `negative_ratio` jointly (the earlier
+sweep showed the ratio dominates, so tuning around a fixed value would explore the wrong
+region). **Selected on validation; the test split was not read until one configuration had
+been fixed.**
+
+| | validation | test | 95 % CI | alerts/day @ 90 % | @ 50 % recall |
+|---|---|---|---|---|---|
+| Incumbent | 0.5106 | 0.5054 | [0.4812, 0.5285] | 38,312 | 551 · 43.4 % prec |
+| **Tuned** | **0.5492** | **0.5325** | [0.5087, 0.5558] | **29,880** | **500 · 48.8 % prec** |
+
+Winner: 255 leaves (from 63) at learning rate 0.02 (from 0.05), ratio 1:100, with mild
+column and row subsampling — more capacity, trained more slowly.
+
+**Three honest qualifications.**
+
+1. **The gain is not statistically separable.** [0.5087, 0.5558] overlaps [0.4812, 0.5285]
+   substantially. Under R8 we do not claim this as a proven improvement, only as the
+   configuration validation preferred. The val→test shrinkage (+0.0387 → +0.0271) is the
+   expected direction and size.
+2. **The defaults were already good.** Only **11 of 60** random draws beat the incumbent and
+   the median draw scored 0.4785. The search refined a good region rather than rescuing a
+   bad one — worth saying, because "we tuned it" often implies the opposite.
+3. 🔴 **The tuned model must not be used for the ablation.** Reporting tuned E2 against
+   untuned E3 would fold a tuning gain into the reported graph lift, inflating it from
+   +0.0833 to roughly +0.11. **The headline ablation therefore stays on the untuned,
+   identically-configured arms.** Adopting the tuned settings as the default would require
+   re-running the search for E1 and E3 as well, so the comparison stays like-for-like.
+
+The tuned configuration lives in `config/experiments/graph_tuned.yaml` and is reported as the
+best single model produced, separately from the ablation.
+
+#### 🔴 Error analysis: three predictions overturned, and a measured ceiling
+
+§9.6 asks where the model fails. Run against the E2 misses (149 of 1,495 positives), it
+contradicted three things this document predicted:
+
+1. **Misses are *not* single-transaction attempts.** 17 single-transaction attempts, **zero
+   missed**. Annotated attempts are caught at 98–100 % across every size bucket.
+2. **Top false positives are *not* high-throughput merchants or FX desks.** They are
+   *low*-activity accounts (median 2 prior sends) moving unusually large amounts.
+3. **Misses are *not* spread across typologies.** 142 of 149 are `UNANNOTATED` rows — a 24 %
+   miss rate there against 0.6–2 % on every annotated family.
+
+**Where the misses actually come from.** Five very-high-volume sender accounts produce
+**103 of 149 misses (69 %)**, led by node 167173 — the R10 hub. It sends 48,643 test
+transactions of which 70 are illicit (0.144 %); we catch 12 of 70. Every feature we compute
+is account-level, and it is the same account, so nothing separates its illicit sends from its
+48,573 licit ones.
+
+**A proposed fix was tested and rejected before being built.** The obvious remedy is
+pair-level features — is this counterparty new, how often has this pair transacted, how long
+since they last did. Measured on the hub's transactions, licit vs illicit: prior pair count
+15.0 vs 15.0, seconds since the pair last transacted 0.0 vs 0.0, new-counterparty rate 0.0 %
+vs 0.0 %, near-identical payment-format mix. Receiver-side features are equally flat — every
+median ratio ≈ 1.00. **67 of the 69 receivers of illicit hub sends also receive licit sends
+from that same hub.**
+
+**The ceiling, quantified.** Across the test window, **18.7 % of illicit rows (279 of 1,495)
+sit in `(sender, receiver)` pairs that also carry licit rows** — 279 illicit alongside 885
+licit. Any model built on transaction, account or graph features **must rank those
+identically**, so catching them costs 885 false positives by construction. 47 % of that
+ambiguity traces to the five mega-senders.
+
+This is the quantified reason precision collapses at high recall, and it bounds what further
+feature engineering can achieve. It is a stronger result than another 0.02 AUPRC would have
+been: the limit is measured rather than asserted, and the report can say exactly which rows
+are unlearnable and why.
 
 #### Dormant nodes are null, not zero
 

@@ -61,7 +61,7 @@ pip install -e .
 Verify:
 
 ```bash
-pytest -q                     # expect: 184 passed
+pytest -q                     # expect: 186 passed
 ```
 
 ### 2. Dataset
@@ -172,57 +172,67 @@ separation is what makes "reproduce our results" a real claim rather than a hope
 
 ## Headline result
 
-LightGBM across three arms. Test window days 7–9, prevalence 0.1111 %, so a random ranker
-scores AUPRC = 0.0011.
+LightGBM across three arms. Test window days 7-9, 1,345,565 rows, 1,495 illicit
+(prevalence 0.1111%), so a random ranker scores AUPRC = 0.0011.
 
-| Arm | Features | test AUPRC | 95 % CI | lift | alerts/day @ 90 % recall | % of traffic |
-|---|---|---|---|---|---|---|
-| **E1** tabular only | 17 | 0.0485 | [0.0420, 0.0560] | 44× | 197,667 | 44 % |
-| **E3** + account counters | 49 | 0.3575 | [0.3294, 0.3813] | 322× | 58,267 | 13 % |
-| **E2** + graph structure | 86 | **0.4821** | **[0.4571, 0.5053]** | **434×** | **32,503** | **7.2 %** |
+| Arm | Features | test AUPRC | 95 % CI | lift | alerts/day @ 90 % recall |
+|---|---|---|---|---|---|
+| **E1** tabular only | 18 | 0.0585 | [0.0495, 0.0690] | 53x | 214,896 |
+| **E3** + account counters | 50 | 0.4221 | [0.3944, 0.4442] | 380x | 50,256 |
+| **E2** + graph structure | 87 | **0.5054** | **[0.4812, 0.5285]** | **455x** | **38,312** |
 
-**The graph lift is E2 − E3 = +0.1246 AUPRC (+35 % relative), with non-overlapping confidence
-intervals.** We deliberately do *not* report E2 − E1 as "the graph lift": Block B is
-per-account running counters with no graph structure in it at all, and it alone accounts for
-most of the gap. Crediting graph features with that aggregation effect would overstate the
-result by roughly 6×. The honest control is E3.
+**The graph lift is E2 - E3 = +0.0833 AUPRC (+19.7% relative), with non-overlapping
+confidence intervals.** We deliberately do *not* report E2 - E1 as "the graph lift": Block B
+is per-account running counters with no graph structure in it at all, and it alone accounts
+for most of the gap. Crediting graph features with that aggregation effect would overstate
+the result roughly six-fold. The honest control is E3.
 
-In operational terms — the number a compliance team actually cares about — graph features cut
-the alert queue from **58,267 to 32,503 per day at identical 90 % recall, a 44 % reduction**.
+Graph features cut the alert queue **23.8%** at identical recall.
+
+### Two operating points, because one of them is misleading on its own
+
+The 90% recall target is the worst part of this model's curve. Both thresholds are chosen on
+validation and applied unchanged to test:
+
+| Arm | @ 90% recall | @ 50% recall |
+|---|---|---|
+| E1 | 214,896/day, 0.22% precision | 6,770/day, 3.6% precision |
+| E3 | 50,256/day, 0.90% precision | 722/day, 32.3% precision |
+| **E2** | 38,312/day, 1.17% precision | **551/day, 43.4% precision** |
+
+At 50% recall **E2 returns one genuine laundering case per two alerts**, at 551 alerts a day.
+Reporting only the 90% point makes a usable model look unusable.
 
 **Caveat stated up front:** this is synthetic data whose laundering patterns were inserted by
-a generator, so measured performance is an upper bound on what the same approach would achieve
-on real bank traffic.
+a generator, so measured performance is an upper bound on real bank traffic.
 
-### Where the graph lift comes from
+### Best single model (reported separately from the ablation)
 
-SHAP attribution on the E2 model, aggregated by feature group:
+A 60-trial random search, selected on validation, gives **test AUPRC 0.5325**
+[0.5087, 0.5558] — 29,880 alerts/day at 90 % recall, or **500/day at 48.8 % precision** at
+the 50 % operating point.
 
-| group | share | columns | per column |
-|---|---|---|---|
-| streaming | 57.9 % | 32 | 1.81 % |
-| tabular | 23.1 % | 17 | 1.36 % |
-| structural | 15.9 % | 22 | 0.72 % |
-| motif | 3.1 % | 15 | 0.20 % |
+That gain is **not statistically separable** from the untuned model (the intervals overlap),
+and only 11 of 60 random draws beat the hand-picked defaults. It is also deliberately **not**
+used for the ablation above: comparing a tuned E2 against an untuned E3 would fold the tuning
+gain into the reported graph lift. Config: `config/experiments/graph_tuned.yaml`.
 
-Graph features carry **19 % of total attribution**. Notably the *motif* block — the features
-deliberately shaped like the laundering patterns — contributes least; the general structural
-features (PageRank, communities, ego statistics) do five times more work.
+### A measured ceiling, not a guessed one
 
-Two evaluation results complicate the headline and are reported rather than smoothed over:
+Error analysis on the E2 misses found that **18.7% of illicit test rows sit in
+(sender, receiver) pairs that also carry licit rows** - 279 illicit alongside 885 licit. Any
+model built on transaction, account or graph features must rank those identically, so
+catching them costs 885 false positives by construction. 47% of that ambiguity comes from
+five very-high-volume sender accounts, led by the hub described in `architecture.md` 2.1.
 
-- **The per-typology mechanism check is inconclusive.** Structured typologies reach 688/696
-  and RANDOM 55/56 with overlapping Wilson intervals — the annotated families are
-  near-saturated, so the predicted structured-vs-RANDOM asymmetry has no headroom to appear.
-- **The walk-forward exhibit measures training-data volume, not model decay.** The frozen arm
-  is flat across all four blocks; the gap opens because the retrained arm improves as history
-  accumulates.
+That is the quantified reason precision collapses at high recall, and it bounds what further
+feature engineering can achieve.
 
 ### Secondary finding: only boosting could use the graph features
 
 | Model | E3 | E2 | |
 |---|---|---|---|
-| Logistic regression | 0.0061 | 0.0160 | ↑ |
+| Logistic regression | 0.0113 | 0.0158 | ↑ |
 | Decision tree | 0.2324 | 0.2177 | ↓ worse |
 | Random forest | 0.2226 | 0.2406 | ↑ marginal, CIs overlap |
 | **LightGBM** | 0.3575 | **0.4821** | ↑↑ |

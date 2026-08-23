@@ -1,0 +1,16 @@
+# E2 with negative sub-sampling effectively disabled.
+#
+# The default 1:50 ratio keeps 101,745 of 3,248,386 training rows -- it discards 96.9% of
+# the negatives. That was mandatory on the 5.8 GB machine Phase 1 was built on; on the
+# current 15.7 GB host it is a wall-clock choice, not a memory one, and it had never been
+# tested.
+#
+# 2000 is a ceiling rather than a target: subsample_negatives() caps at the negatives
+# actually available, and 1,995 training positives x 2000 exceeds the 3.25M on hand, so
+# every negative is kept.
+
+features:
+  enabled_groups: [tabular, streaming, structural, motif]
+
+sampling:
+  negative_ratio: 2000

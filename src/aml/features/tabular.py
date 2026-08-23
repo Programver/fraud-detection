@@ -17,12 +17,27 @@ import numpy as np
 import pandas as pd
 
 from aml.features.base import Causality, FeatureBlock, FeatureContext, FeatureSpec, register
+from aml.graph.snapshots import currency_medians
 
 ROW_LOCAL = Causality.ROW_LOCAL
 
-# Common cash-reporting threshold. Structuring is the practice of splitting a payment to sit
-# just underneath it, so proximity from below is the signal -- not proximity in general.
+# Common cash-reporting threshold, in US dollars. Structuring is the practice of splitting a
+# payment to sit just underneath it, so proximity from below is the signal -- not proximity
+# in general.
+#
+# **This threshold is denominated, and Phase 5 originally ignored that.** The dataset carries
+# 15 payment currencies with no FX table, and their median transaction sizes span six orders
+# of magnitude (Bitcoin 0.07, US Dollar 877, Yen 97,334). Comparing a raw `amount_paid` to a
+# flat 10,000 therefore marks *every* Yen transaction as above the threshold and *every*
+# Bitcoin one as far below -- the structuring signal only ever worked for dollar-like
+# currencies, which is roughly a third of the data.
+#
+# The fix reuses the currency-median rescale already used for graph edge weights
+# (graph/snapshots.py): every amount is expressed in "typical transactions for its own
+# currency", and the threshold is converted into the same units. Like that one, this is a
+# label-free unit conversion, not a learned statistic.
 REPORTING_THRESHOLD = 10_000.0
+THRESHOLD_CURRENCY = "US Dollar"
 
 # Outside 08:00-18:00. Synthetic data, so this is weaker evidence than it would be on real
 # bank traffic; it is included because it costs nothing and is a standard monitoring feature.
@@ -40,6 +55,7 @@ class TabularBlock:
         return [
             d("log_amount_paid", "log1p of amount sent, in payment currency"),
             d("log_amount_received", "log1p of amount received, in receiving currency"),
+            d("log_amount_norm", "log1p of amount sent, rescaled to typical units for its currency"),
             d("amount_mismatch_ratio", "received / paid; ~1 same-currency, FX rate otherwise"),
             d("currency_paid_code", "payment currency as an integer code (15 levels)"),
             d("currency_received_code", "receiving currency as an integer code (15 levels)"),
@@ -63,9 +79,15 @@ class TabularBlock:
         received = df["amount_received"].to_numpy(dtype=np.float64)
         ts = df["timestamp"]
 
+        # Rescale to per-currency "typical transaction" units once; used by the normalised
+        # magnitude below and by the threshold comparison further down.
+        medians = currency_medians(df)
+        normalised = paid / _currency_scale(df, medians)
+
         out = pd.DataFrame(index=df.index)
         out["log_amount_paid"] = np.log1p(paid)
         out["log_amount_received"] = np.log1p(received)
+        out["log_amount_norm"] = np.log1p(normalised)
         # Guard the divide rather than letting a zero-amount row emit inf: LightGBM handles
         # NaN natively and meaningfully, inf silently poisons split thresholds.
         out["amount_mismatch_ratio"] = np.divide(
@@ -91,20 +113,41 @@ class TabularBlock:
         hours = out["hour_of_day"].to_numpy()
         out["is_off_hours"] = ((hours < OFF_HOURS_START) | (hours >= OFF_HOURS_END)).astype(np.float32)
 
+        # Round-number heuristics stay on the RAW amount deliberately. "Sent exactly 50,000"
+        # is a fact about human behaviour in the sender's own currency; rescaling it would
+        # destroy the very digit pattern the feature looks for.
         out["is_round_100"] = (np.mod(paid, 100.0) == 0).astype(np.float32)
         out["is_round_1000"] = (np.mod(paid, 1000.0) == 0).astype(np.float32)
         out["trailing_zero_count"] = _trailing_zeros(paid)
 
+        # Threshold proximity, however, is a comparison against a denominated number and has
+        # to happen in comparable units -- see REPORTING_THRESHOLD above. The threshold is
+        # converted into the same "typical transaction" units via the US Dollar median.
+        threshold = REPORTING_THRESHOLD / medians.get(THRESHOLD_CURRENCY, 1.0)
+
         # Signed and log-scaled: negative below the threshold, positive above. The sign is
         # the informative part -- structuring sits just *under* the line, and an unsigned
         # distance would make 9,900 and 10,100 look identical to the model.
-        gap = paid - REPORTING_THRESHOLD
+        gap = normalised - threshold
         out["threshold_distance"] = np.sign(gap) * np.log1p(np.abs(gap))
         out["below_threshold_band"] = (
-            (paid >= REPORTING_THRESHOLD * 0.9) & (paid < REPORTING_THRESHOLD)
+            (normalised >= threshold * 0.9) & (normalised < threshold)
         ).astype(np.float32)
 
         return out.astype(np.float32)
+
+
+def _currency_scale(df: pd.DataFrame, medians: dict[str, float]) -> np.ndarray:
+    """Per-row divisor putting every amount into units of its own currency's median.
+
+    Shared with the graph edge weights (graph/snapshots.py) so the two layers rescale
+    identically. A currency missing from the table falls back to 1.0 rather than producing
+    NaN or infinite features.
+    """
+    scale = df["currency_paid"].astype(str).map(medians).to_numpy(dtype=np.float64)
+    np.nan_to_num(scale, copy=False, nan=1.0)
+    scale[scale <= 0] = 1.0
+    return scale
 
 
 def _stable_codes(series: pd.Series) -> np.ndarray:

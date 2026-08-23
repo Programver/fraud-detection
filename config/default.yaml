@@ -69,6 +69,11 @@ sampling:
 
 models:
   recall_target: 0.90
+  # A second, tighter operating point reported alongside the first. At 90% recall this
+  # model flags 7% of all traffic at ~1% precision -- a queue no compliance team can work.
+  # The precision-recall curve is far more favourable lower down, and reporting only the
+  # 90% point makes a usable model look unusable. Both are chosen on validation.
+  secondary_recall_target: 0.50
   stack_cv: temporal
   lightgbm:
     n_estimators: 500

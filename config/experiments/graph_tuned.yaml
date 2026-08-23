@@ -1,0 +1,35 @@
+# E2 with LightGBM hyperparameters chosen by a 60-trial random search.
+#
+# **Selected on VALIDATION only.** The test split was not read until this single
+# configuration had been fixed -- selecting on test, even once, is the leak the whole
+# project is built to avoid.
+#
+# Search space covered negative_ratio jointly with model capacity, because the earlier
+# sweep moved AUPRC from 0.5054 to 0.0047 across ratios: tuning the rest around a fixed
+# value would have explored the wrong region entirely.
+#
+# Result: validation 0.5106 -> 0.5492 (+0.0387). Only 11 of 60 random draws beat the
+# incumbent, and the median draw scored 0.4785 -- the hand-picked defaults were already
+# in a good region, which is worth stating rather than implying the search rescued them.
+#
+# What moved: more capacity (255 leaves vs 63) at a lower learning rate (0.02 vs 0.05),
+# a larger negative sample (1:100 vs 1:50), and mild column/row subsampling for variance.
+
+features:
+  enabled_groups: [tabular, streaming, structural, motif]
+
+sampling:
+  negative_ratio: 100
+
+models:
+  lightgbm:
+    n_estimators: 500
+    learning_rate: 0.02
+    num_leaves: 255
+    min_child_samples: 50
+    colsample_bytree: 0.8
+    subsample: 0.9
+    subsample_freq: 1
+    reg_lambda: 0.0
+    deterministic: true
+    force_row_wise: true

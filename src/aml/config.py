@@ -158,6 +158,7 @@ class SamplingConfig:
 @dataclass(frozen=True)
 class ModelsConfig:
     recall_target: float
+    secondary_recall_target: float
     stack_cv: str
     lightgbm: Mapping[str, Any]
     random_forest: Mapping[str, Any]
@@ -165,8 +166,15 @@ class ModelsConfig:
     logistic_regression: Mapping[str, Any]
 
     def __post_init__(self) -> None:
-        if not 0.0 < self.recall_target < 1.0:
-            raise ValueError(f"recall_target must be in (0, 1), got {self.recall_target}")
+        for name in ("recall_target", "secondary_recall_target"):
+            value = getattr(self, name)
+            if not 0.0 < value < 1.0:
+                raise ValueError(f"{name} must be in (0, 1), got {value}")
+        if self.secondary_recall_target >= self.recall_target:
+            raise ValueError(
+                f"secondary_recall_target ({self.secondary_recall_target}) must be below "
+                f"recall_target ({self.recall_target}) -- it is the tighter operating point"
+            )
         if self.stack_cv != "temporal":
             # sklearn's default StratifiedKFold is out-of-fold but NOT causal; using it
             # would leak future rows into the meta-learner's training data.
