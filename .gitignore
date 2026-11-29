@@ -23,6 +23,11 @@ data/processed/*
 artifacts/snapshots/*/day=*.npz
 !artifacts/snapshots/*/day=09.npz
 
+# --- Lockfile: kept local only ---
+# Streamlit Community Cloud installs from uv.lock in preference to requirements.txt, and
+# the lock does not include the viewer's dependencies. requirements.txt is the deploy file.
+uv.lock
+
 # --- Environments ---
 venv/
 .venv/
