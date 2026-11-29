@@ -2,6 +2,8 @@
 
 > A single transaction rarely looks illicit. A *subgraph* of transactions often does.
 
+**[▶ Live demo: AML alert triage viewer](https://graph-aml-triage.streamlit.app/)**: browse scored alerts, the SHAP reasons behind each score, and the account's transaction subgraph. It reads saved batch predictions and does not score transactions live.
+
 Anti-money-laundering transaction monitoring on the IBM synthetic AML dataset. The project
 tests one claim: that **graph-derived features** — fan-out, fan-in, cycles, layering,
 community structure — detect laundering that a conventional row-wise tabular model misses,
