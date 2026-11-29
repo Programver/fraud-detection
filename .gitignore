@@ -1,13 +1,27 @@
 # --- Data: never committed. See README for Kaggle download commands. ---
 # Dataset is CDLA-Sharing-1.0 licensed and ~515 MB; it is reproducible from Kaggle.
-data/
+data/*
 *.csv
 *.parquet
 !config/**/*.csv
 
 # --- Regenerable outputs ---
-artifacts/
+artifacts/*
 report/figures/
+
+# --- Deployment exception: the Streamlit viewer's inputs (~20 MB) ---
+# The deployed app only reads these saved outputs; it never trains or needs the raw
+# dataset. Directory patterns above use `/*` so these re-includes can take effect.
+!data/processed/
+data/processed/*
+!data/processed/node_index.parquet
+# Demo bundle: alerts, SHAP explanations, summary.
+!artifacts/demo/
+!artifacts/demo/**/*.parquet
+# Snapshots: only the day-9 graph (config time.max_day) plus its metadata.
+!artifacts/snapshots/
+artifacts/snapshots/*/day=*.npz
+!artifacts/snapshots/*/day=09.npz
 
 # --- Environments ---
 venv/

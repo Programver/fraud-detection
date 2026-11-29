@@ -1,0 +1,91 @@
+{
+  "config": {
+    "dataset": {
+      "expected_attempts": 370,
+      "expected_illicit": 5177,
+      "expected_nodes": 515088,
+      "expected_pattern_rows": 3209,
+      "expected_rows": 5078345,
+      "origin_date": "2022-09-01",
+      "variant": "HI-Small"
+    },
+    "features": {
+      "community_prior": {
+        "alpha": 10.0,
+        "enabled": true
+      },
+      "enabled_groups": [
+        "tabular",
+        "streaming",
+        "structural",
+        "motif"
+      ],
+      "motifs": {
+        "max_branch": 200,
+        "max_depth": 4,
+        "window_hours": 72
+      },
+      "streaming": {
+        "max_tracked_counterparties": 512
+      }
+    },
+    "graph": {
+      "backend": "igraph",
+      "exclude_self_loops": true,
+      "pagerank_damping": 0.85,
+      "pagerank_weighted": true
+    },
+    "models": {
+      "decision_tree": {
+        "max_depth": 8,
+        "min_samples_leaf": 50
+      },
+      "lightgbm": {
+        "deterministic": true,
+        "force_row_wise": true,
+        "learning_rate": 0.05,
+        "min_child_samples": 50,
+        "n_estimators": 500,
+        "num_leaves": 63
+      },
+      "logistic_regression": {
+        "C": 1.0,
+        "max_iter": 1000
+      },
+      "random_forest": {
+        "min_samples_leaf": 5,
+        "n_estimators": 300
+      },
+      "recall_target": 0.9,
+      "secondary_recall_target": 0.5,
+      "stack_cv": "temporal"
+    },
+    "time": {
+      "lookback_days": null,
+      "max_day": 9,
+      "purge_straddling_attempts": true,
+      "snapshot_granularity": "daily",
+      "test_days": [
+        7,
+        9
+      ],
+      "train_days": [
+        0,
+        5
+      ],
+      "val_days": [
+        6,
+        6
+      ]
+    }
+  },
+  "experiment": "ablation_graph",
+  "sections": [
+    "dataset",
+    "time",
+    "graph",
+    "features",
+    "models"
+  ],
+  "stage": "demo"
+}

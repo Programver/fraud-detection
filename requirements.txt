@@ -38,4 +38,4 @@ kaggle==2.2.4
 # --- Phase 7 results viewer (architecture.md 10.2) ---
 # Reads saved predictions and a precomputed demo bundle. Nothing in the analysis
 # pipeline imports it, so removing this line cuts the viewer and nothing else.
-streamlit==1.61.1
+streamlit==1.66.1

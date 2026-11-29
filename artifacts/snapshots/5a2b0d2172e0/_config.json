@@ -1,0 +1,44 @@
+{
+  "config": {
+    "dataset": {
+      "expected_attempts": 370,
+      "expected_illicit": 5177,
+      "expected_nodes": 515088,
+      "expected_pattern_rows": 3209,
+      "expected_rows": 5078345,
+      "origin_date": "2022-09-01",
+      "variant": "HI-Small"
+    },
+    "graph": {
+      "backend": "igraph",
+      "exclude_self_loops": true,
+      "pagerank_damping": 0.85,
+      "pagerank_weighted": true
+    },
+    "time": {
+      "lookback_days": null,
+      "max_day": 9,
+      "purge_straddling_attempts": true,
+      "snapshot_granularity": "daily",
+      "test_days": [
+        7,
+        9
+      ],
+      "train_days": [
+        0,
+        5
+      ],
+      "val_days": [
+        6,
+        6
+      ]
+    }
+  },
+  "experiment": null,
+  "sections": [
+    "dataset",
+    "time",
+    "graph"
+  ],
+  "stage": "snapshots"
+}

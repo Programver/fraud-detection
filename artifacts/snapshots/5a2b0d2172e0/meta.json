@@ -1,0 +1,95 @@
+{
+  "currency_medians": {
+    "Australian Dollar": 1294.88,
+    "Bitcoin": 0.0683,
+    "Brazil Real": 5238.07,
+    "Canadian Dollar": 1129.47,
+    "Euro": 731.66,
+    "Mexican Peso": 18645.19,
+    "Ruble": 69284.84,
+    "Rupee": 65859.1,
+    "Saudi Riyal": 3455.32,
+    "Shekel": 3069.64,
+    "Swiss Franc": 774.26,
+    "UK Pound": 677.98,
+    "US Dollar": 876.94,
+    "Yen": 97333.9,
+    "Yuan": 6499.46
+  },
+  "days": [
+    {
+      "collapse_ratio": 1.95,
+      "day_idx": 0,
+      "n_active_nodes": 274920,
+      "n_edges": 310995,
+      "n_rows": 607511
+    },
+    {
+      "collapse_ratio": 2.74,
+      "day_idx": 1,
+      "n_active_nodes": 389873,
+      "n_edges": 491316,
+      "n_rows": 1346480
+    },
+    {
+      "collapse_ratio": 3.02,
+      "day_idx": 2,
+      "n_active_nodes": 395007,
+      "n_edges": 513293,
+      "n_rows": 1549530
+    },
+    {
+      "collapse_ratio": 3.28,
+      "day_idx": 3,
+      "n_active_nodes": 399735,
+      "n_edges": 534149,
+      "n_rows": 1752596
+    },
+    {
+      "collapse_ratio": 4.01,
+      "day_idx": 4,
+      "n_active_nodes": 404273,
+      "n_edges": 554329,
+      "n_rows": 2224847
+    },
+    {
+      "collapse_ratio": 4.7,
+      "day_idx": 5,
+      "n_active_nodes": 408244,
+      "n_edges": 573336,
+      "n_rows": 2696535
+    },
+    {
+      "collapse_ratio": 5.35,
+      "day_idx": 6,
+      "n_active_nodes": 412145,
+      "n_edges": 592583,
+      "n_rows": 3168896
+    },
+    {
+      "collapse_ratio": 5.96,
+      "day_idx": 7,
+      "n_active_nodes": 415740,
+      "n_edges": 611068,
+      "n_rows": 3641261
+    },
+    {
+      "collapse_ratio": 6.81,
+      "day_idx": 8,
+      "n_active_nodes": 419212,
+      "n_edges": 628925,
+      "n_rows": 4282484
+    },
+    {
+      "collapse_ratio": 6.93,
+      "day_idx": 9,
+      "n_active_nodes": 422656,
+      "n_edges": 647316,
+      "n_rows": 4486418
+    }
+  ],
+  "exclude_self_loops": true,
+  "lookback_days": null,
+  "max_day": 9,
+  "n_nodes": 515088
+}
